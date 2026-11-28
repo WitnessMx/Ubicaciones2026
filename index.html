@@ -8,6 +8,10 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" />
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<!-- === NUEVO: Librería para lectura de códigos QR === -->
+<script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
+<!-- ================================================= -->
+
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#f97316">
     <style>
@@ -108,12 +112,23 @@
                     <i id="login-icon" class="fa-solid fa-lock text-gray-400"></i>
                 </button>
             </div>
-            
+            <!-- === MODIFICADO: Contenedor flex para incluir botón QR al lado del buscador === -->
+            <div class="flex gap-2 items-center">
+                <div class="relative flex-1">
+                    <i class="fa-solid fa-magnifying-glass absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
+                    <input type="text" id="search-id" oninput="buscarPorID()" placeholder="Buscar equipo por ID..." 
+                           class="w-full bg-gray-50 border-none rounded-2xl py-3 pl-12 pr-4 focus:ring-2 focus:ring-orange-500 outline-none font-medium">
+                </div>
+                <button type="button" onclick="abrirEscanerQR()" aria-label="Escanear código QR" class="admin-only hidden bg-gray-900 text-white w-12 h-12 rounded-2xl flex items-center justify-center shadow-sm active:scale-95 transition-transform shrink-0">
+                    <i class="fa-solid fa-qrcode text-lg"></i>
+                </button>
+            </div>
+            <!-- ============================================================================== 
             <div class="relative">
                 <i class="fa-solid fa-magnifying-glass absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"></i>
                 <input type="text" id="search-id" oninput="buscarPorID()" placeholder="Buscar equipo por ID..." 
                        class="w-full bg-gray-50 border-none rounded-2xl py-3 pl-12 pr-4 focus:ring-2 focus:ring-orange-500 outline-none font-medium">
-            </div>
+            </div>-->
 
             <div class="flex gap-2 mt-4">
                 <div onclick="filtrarEquipos('todos')" id="filter-all" class="flex-1 bg-white border-b-4 border-orange-500 p-2 text-center cursor-pointer">
@@ -260,6 +275,21 @@
                 <label class="text-[10px] font-black text-gray-400 uppercase ml-2">Motivo / Observaciones</label>
                 <textarea id="inp-motivo" rows="3" class="w-full bg-gray-50 p-4 rounded-2xl border-none font-bold text-gray-700"></textarea>
             </div>
+            <!-- === NUEVO: Captura obligatoria de foto con cámara === -->
+            <div class="bg-gray-50 p-4 rounded-2xl border-2 border-dashed border-gray-200">
+                <div class="flex justify-between items-center">
+                    <div>
+                        <p class="text-[10px] font-black text-gray-400 uppercase">Foto del Equipo <span class="text-red-500">*</span></p>
+                        <p id="form-foto-status" class="text-[11px] font-bold text-gray-500 mt-0.5">Obligatoria para guardar</p>
+                    </div>
+                    <label class="cursor-pointer bg-gray-900 text-white px-4 py-2.5 rounded-xl text-[10px] font-black uppercase shadow-sm active:scale-95 transition-transform">
+                        <i class="fa-solid fa-camera mr-1.5 text-orange-500"></i> Tomar Foto
+                        <input type="file" id="inp-foto-camara" accept="image/*" capture="environment" class="hidden" onchange="previsualizarFotoFormulario(this)">
+                    </label>
+                </div>
+                <img id="form-foto-preview" src="" alt="Vista previa" class="hidden w-full h-40 object-cover rounded-xl mt-3 border border-gray-200">
+            </div>
+            <!-- ===================================================== -->
             <div class="space-y-3 pt-4">
                 <button type="button" onclick="guardarCambios()" class="w-full bg-orange-500 text-white py-4 rounded-2xl font-black uppercase shadow-lg shadow-orange-100">Guardar Registro</button>
                 <button id="btn-borrar" type="button" onclick="confirmarBorrado()" class="w-full bg-red-50 text-red-500 py-4 rounded-2xl font-black uppercase text-[10px]">Eliminar Permanente</button>
@@ -297,6 +327,17 @@
             <button type="button" onclick="closeAllPanels()" class="w-full text-gray-400 py-2 text-[10px] font-black uppercase tracking-widest">Cancelar</button>
         </form>
     </div>
+    <!-- === NUEVO: Panel Inferior para Escáner QR === -->
+    <div id="qr-sheet" class="bottom-panel fixed bottom-0 left-0 right-0 bg-white rounded-t-[2.5rem] p-6 z-[60] shadow-2xl">
+        <div class="w-12 h-1.5 bg-gray-200 rounded-full mx-auto mb-4"></div>
+        <div class="flex justify-between items-center mb-4">
+            <h2 class="text-xl font-black text-gray-800 uppercase italic">Escanear QR</h2>
+            <button type="button" onclick="cerrarEscanerQR()" aria-label="Cerrar escáner" class="text-gray-400 text-xl"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div id="qr-reader" class="w-full rounded-2xl overflow-hidden bg-black"></div>
+        <p class="text-[11px] font-bold text-gray-400 text-center mt-4">Apunta la cámara al código QR del equipo (ID o JSON con datos)</p>
+    </div>
+    <!-- ============================================== -->
 
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://izbjauurioyavlpmbgzy.supabase.co/storage/v1/object/public/assets/supabase-js.js"></script>

@@ -305,3 +305,31 @@ function configurarEventosMapa() {
         }
     }, true); // El 'true' activa la fase de captura, priorizando este clic sobre otros
 }
+
+// === NUEVO: FUNCIÓN PARA CENTRAR Y HACER ZOOM EN UN EQUIPO DESDE EL QR ===
+function enfocarEquipoEnMapa(index) {
+  const eq = equipos[index];
+  if (!eq) return;
+
+  if (!eq.latitud || !eq.longitud) {
+      alert(`El equipo ${eq.id} existe en inventario, pero aún no tiene ubicación asignada en el mapa.`);
+      if (typeof openDetails === 'function') openDetails(index);
+      return;
+  }
+
+  // Esperamos brevemente a que el contenedor #map sea visible y la imagen del plano haya cargado
+  setTimeout(() => {
+      if (!map) return;
+      map.invalidateSize();
+      map.flyTo([eq.latitud, eq.longitud], 2, {
+          animate: true,
+          duration: 1.0
+      });
+
+      // Abrimos el detalle del equipo al terminar el acercamiento
+      setTimeout(() => {
+          if (typeof openDetails === 'function') openDetails(index);
+      }, 650);
+  }, 350);
+}
+// =========================================================================
