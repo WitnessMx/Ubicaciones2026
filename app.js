@@ -39,9 +39,31 @@ function showView(view) {
 }
 
 // --- 2. CONTROL DE PANELES (BOTTOM SHEETS) ---
-
+/*
 function closeAllPanels() {
     const panels = ['detail-sheet', 'edit-sheet', 'login-sheet'];
+    panels.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.remove('open');
+    });
+
+    // Desactivamos el overlay y lo escondemos totalmente
+    const overlay = document.getElementById('overlay');
+    if (overlay) {
+        overlay.classList.remove('active');
+        setTimeout(() => {
+            overlay.style.display = 'none';
+            overlay.style.pointerEvents = 'none';
+        }, 300);
+    }
+}
+*/
+function closeAllPanels() {
+    // === MODIFICADO: Se agrega 'qr-sheet' y se detiene la cámara al cerrar ===
+    const panels = ['detail-sheet', 'edit-sheet', 'login-sheet', 'qr-sheet'];
+    if (typeof detenerEscanerQR === 'function') detenerEscanerQR();
+    // ========================================================================
+
     panels.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.classList.remove('open');
@@ -346,7 +368,7 @@ function renderGallery(urls) {
 
 
 // --- AGREGAR NUEVO ---
-function prepareAdd() {
+/*function prepareAdd() {
     const idInput = document.getElementById('inp-id');
     idInput.disabled = false;
     idInput.value = "";
@@ -358,7 +380,50 @@ function prepareAdd() {
     // Primero pedimos los datos, luego la ubicación
     document.getElementById('edit-sheet').classList.add('open');
     document.getElementById('overlay').classList.add('active');
+}*/
+// --- AGREGAR NUEVO ---
+function prepareAdd() {
+    const idInput = document.getElementById('inp-id');
+    idInput.disabled = false;
+    idInput.value = "";
+    document.getElementById('form-equipo').reset();
+    document.getElementById('inp-ubicacion').value = "";
+    document.getElementById('edit-panel-title').innerText = "Nuevo Registro";
+    document.getElementById('btn-borrar').classList.add('hidden');
+
+    // === NUEVO: Resetear estado de foto obligatoria ===
+    archivoFotoFormulario = null;
+    document.getElementById('inp-foto-camara').value = "";
+    document.getElementById('form-foto-preview').classList.add('hidden');
+    document.getElementById('form-foto-preview').src = "";
+    const status = document.getElementById('form-foto-status');
+    status.innerText = "Obligatoria para guardar";
+    status.className = "text-[11px] font-bold text-red-500 mt-0.5";
+    // ==================================================
+    
+    // Primero pedimos los datos, luego la ubicación
+    document.getElementById('edit-sheet').classList.add('open');
+    document.getElementById('overlay').classList.add('active');
 }
+
+// --- EDITAR EXISTENTE ---
+/*function prepararEdicionDesdeDetalle() {
+    const eq = equipos[selectedIndex];
+    if (!eq) return;
+
+    document.getElementById('edit-panel-title').innerText = "Editando: " + eq.id;
+    const idInput = document.getElementById('inp-id');
+    idInput.value = eq.id;
+    idInput.disabled = true; // No se puede editar ID
+
+    document.getElementById('inp-nombre').value = eq.nombre;
+    document.getElementById('inp-venc').value = eq.fecha_vencimiento || "";
+    document.getElementById('inp-color').value = eq.estatus_color;
+    document.getElementById('inp-motivo').value = eq.motivo;
+    document.getElementById('inp-ubicacion').value = eq.ubicacion || "";
+    document.getElementById('btn-borrar').classList.remove('hidden');
+    document.getElementById('edit-sheet').classList.add('open');
+}*/
 
 // --- EDITAR EXISTENTE ---
 function prepararEdicionDesdeDetalle() {
@@ -376,13 +441,24 @@ function prepararEdicionDesdeDetalle() {
     document.getElementById('inp-motivo').value = eq.motivo;
     document.getElementById('inp-ubicacion').value = eq.ubicacion || "";
     document.getElementById('btn-borrar').classList.remove('hidden');
+
+    // === NUEVO: Resetear foto nueva para exigir evidencia actualizada al editar ===
+    archivoFotoFormulario = null;
+    document.getElementById('inp-foto-camara').value = "";
+    document.getElementById('form-foto-preview').classList.add('hidden');
+    document.getElementById('form-foto-preview').src = "";
+    const status = document.getElementById('form-foto-status');
+    status.innerText = "Toma una foto actualizada para guardar cambios";
+    status.className = "text-[11px] font-bold text-orange-500 mt-0.5";
+    // =============================================================================
+
     document.getElementById('edit-sheet').classList.add('open');
 }
 
 /**
  * Procesa el formulario y decide si requiere mapa o guarda directo
  */
-function guardarCambios() {
+/*function guardarCambios() {
     const id = document.getElementById('inp-id').value;
     if (!id) return alert("El ID es obligatorio");
 
@@ -432,6 +508,108 @@ function guardarCambios() {
         closeAllPanels();
         renderLista();
         if (typeof renderMapa === 'function') renderMapa();
+    }
+}*/
+/**
+- Procesa el formulario, exige foto de cámara y decide si requiere mapa o guarda directo
+ */
+async function guardarCambios() {
+    const id = document.getElementById('inp-id').value.trim();
+    if (!id) return alert("El ID es obligatorio");
+
+    const esNuevo = !document.getElementById('inp-id').disabled;
+    const actual = equipos.find(e => e.id === id);
+
+    // === NUEVO: Validación obligatoria de fotografía ===
+    if (!archivoFotoFormulario) {
+        alert("Debes tomar una fotografía del equipo con la cámara antes de guardar.");
+        document.getElementById('inp-foto-camara').click(); // Abre la cámara automáticamente
+        return;
+    }
+    // ====================================================
+
+    const btnGuardar = document.getElementById('btn-guardar-form');
+    const textoOriginalBtn = btnGuardar ? btnGuardar.innerText : "Guardar Registro";
+    if (btnGuardar) {
+        btnGuardar.disabled = true;
+        btnGuardar.innerText = "Subiendo foto...";
+    }
+
+    try {
+        // === NUEVO: Subida de la foto capturada al bucket 'fotos_equipos' ===
+        let urlFotoSubida = null;
+        if (window.supabaseClient && navigator.onLine) {
+            const fileExt = archivoFotoFormulario.name.split('.').pop() || 'jpg';
+            const fileName = `${id}_${Date.now()}.${fileExt}`;
+
+            const { error: uploadError } = await window.supabaseClient
+                .storage
+                .from('fotos_equipos')
+                .upload(fileName, archivoFotoFormulario, {
+                    cacheControl: '3600',
+                    upsert: false
+                });
+
+            if (uploadError) throw uploadError;
+
+            const { data: { publicUrl } } = window.supabaseClient
+                .storage
+                .from('fotos_equipos')
+                .getPublicUrl(fileName);
+
+            urlFotoSubida = publicUrl;
+        }
+        // ====================================================================
+
+        // Recuperamos las fotos que ya existían en la base de datos y añadimos la nueva
+        const fotosExistentes = actual ? (actual.fotos_urls || []) : [];
+        const todasLasFotos = urlFotoSubida ? [...fotosExistentes, urlFotoSubida] : [...fotosExistentes];
+
+        tempNuevoEquipo = {
+            id: id,
+            nombre: document.getElementById('inp-nombre').value,
+            ubicacion: document.getElementById('inp-ubicacion').value, 
+            fecha_vencimiento: document.getElementById('inp-venc').value,
+            estatus_color: document.getElementById('inp-color').value,
+            motivo: document.getElementById('inp-motivo').value,
+            fecha: actual ? actual.fecha : new Date().toLocaleDateString(),
+            latitud: actual ? actual.latitud : null,
+            longitud: actual ? actual.longitud : null,
+            fotos_urls: todasLasFotos
+        };
+
+        archivoFotoFormulario = null;
+
+        if (esNuevo || !tempNuevoEquipo.latitud) {
+            // Ir al mapa (tempNuevoEquipo conserva las fotos para confirmarPosicionClic)
+            closeAllPanels();
+            showView('map');
+            modoReubicacion = true;
+            document.getElementById('reubicacion-hint').classList.remove('hidden');
+            prepararMapaParaClic();
+        } else {
+            // Guardado directo (Edición)
+            guardarEnLocal(tempNuevoEquipo);
+
+            const idx = equipos.findIndex(e => e.id === tempNuevoEquipo.id);
+            if (idx !== -1) equipos[idx] = {...tempNuevoEquipo};
+            if (typeof sincronizarACloud === 'function') {
+                sincronizarACloud(tempNuevoEquipo);
+            }
+            
+            tempNuevoEquipo = null; 
+            closeAllPanels();
+            renderLista();
+            if (typeof renderMapa === 'function') renderMapa();
+        }
+    } catch (err) {
+        console.error("Error al subir foto:", err);
+        alert("No se pudo subir la foto: " + err.message);
+    } finally {
+        if (btnGuardar) {
+            btnGuardar.disabled = false;
+            btnGuardar.innerText = textoOriginalBtn;
+        }
     }
 }
 
@@ -799,3 +977,145 @@ function eliminarFoto(idx) {
         renderGallery(eq.fotos_urls);
     }
 }
+
+// === NUEVO: MÓDULO ESCÁNER QR (ID + NOMBRE -> CREAR O UBICAR EN MAPA) ===
+let html5QrCodeInstance = null;
+
+function abrirEscanerQR() {
+    if (typeof Html5Qrcode === 'undefined') {
+        return alert("La librería de escáner QR no cargó. Verifica tu conexión.");
+    }
+
+    const qrSheet = document.getElementById('qr-sheet');
+    const overlay = document.getElementById('overlay');
+
+    qrSheet.classList.add('open');
+    overlay.style.display = 'block';
+    overlay.style.pointerEvents = 'auto';
+    overlay.classList.add('active');
+
+    html5QrCodeInstance = new Html5Qrcode("qr-reader");
+    html5QrCodeInstance.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 250, height: 250 } },
+        (decodedText) => {
+            cerrarEscanerQR();
+            procesarResultadoQR(decodedText);
+        },
+        () => { /* Ignorar frames sin código QR */ }
+    ).catch(err => {
+        console.error("Error al iniciar cámara:", err);
+        alert("No se pudo acceder a la cámara. Asegúrate de usar HTTPS y otorgar permisos.");
+        cerrarEscanerQR();
+    });
+}
+
+function detenerEscanerQR() {
+    if (html5QrCodeInstance) {
+        const instancia = html5QrCodeInstance;
+        html5QrCodeInstance = null;
+        if (instancia.isScanning) {
+            instancia.stop().then(() => instancia.clear()).catch(() => {});
+        }
+    }
+}
+
+function cerrarEscanerQR() {
+    detenerEscanerQR();
+    closeAllPanels();
+}
+
+async function procesarResultadoQR(textoQR) {
+    const textoLimpio = (textoQR || "").trim();
+    if (!textoLimpio) return;
+
+    let idEscaneado = "";
+    let nombreEscaneado = "";
+
+    // 1. Extraer ID y Nombre (Soporta JSON o texto separado por "," o salto de línea)
+    try {
+        const parsed = JSON.parse(textoLimpio);
+        if (parsed && typeof parsed === 'object') {
+            idEscaneado = String(parsed.id || parsed.ID || "").trim();
+            nombreEscaneado = String(parsed.nombre || parsed.Nombre || "").trim();
+        } else {
+            idEscaneado = String(parsed).trim();
+        }
+    } catch (e) {
+        // === MODIFICADO: Separador con coma "," ===
+        if (textoLimpio.includes(",")) {
+            const partes = textoLimpio.split(",");
+            idEscaneado = (partes[0] || "").trim();
+            nombreEscaneado = (partes.slice(1).join(",") || "").trim();
+        // ==========================================
+        } else if (textoLimpio.includes("\n")) {
+            const lineas = textoLimpio.split("\n");
+            idEscaneado = (lineas[0] || "").trim();
+            nombreEscaneado = (lineas[1] || "").trim();
+        } else {
+            idEscaneado = textoLimpio;
+        }
+    }
+
+    if (!idEscaneado) return alert("El código QR no contiene un ID válido.");
+
+    // 2. Buscar si el ID ya existe en el arreglo global 'equipos'
+    const idxExistente = Array.isArray(equipos)
+        ? equipos.findIndex(e => e.id.toUpperCase() === idEscaneado.toUpperCase())
+        : -1;
+
+    if (idxExistente !== -1) {
+        // OPCIÓN 2: SÍ EXISTE -> Ir al mapa, hacer zoom y mostrar ubicación
+        filtroActual = 'todos'; // Asegura que el marcador no quede oculto por un filtro activo
+        showView('map');
+        if (typeof enfocarEquipoEnMapa === 'function') {
+            enfocarEquipoEnMapa(idxExistente);
+        }
+    } else {
+        // OPCIÓN 1: NO EXISTE -> Abrir formulario nuevo precargado con ID y Nombre
+        // Verificamos si tiene sesión admin activa antes de dejar crear registro
+        if (window.supabaseClient) {
+            const { data: { session } } = await window.supabaseClient.auth.getSession();
+            if (!session) {
+                alert(`El equipo "${idEscaneado}" no está registrado. Inicia sesión como Admin para darlo de alta.`);
+                toggleLogin();
+                return;
+            }
+        }
+
+        prepareAdd();
+        document.getElementById('inp-id').value = idEscaneado;
+        if (nombreEscaneado) {
+            document.getElementById('inp-nombre').value = nombreEscaneado;
+        }
+
+        const overlay = document.getElementById('overlay');
+        if (overlay) {
+            overlay.style.display = 'block';
+            overlay.style.pointerEvents = 'auto';
+            overlay.classList.add('active');
+        }
+    }
+}
+// =========================================================================
+
+// === NUEVO: Variable y previsualización de foto en el formulario ===
+let archivoFotoFormulario = null;
+
+function previsualizarFotoFormulario(input) {
+    const preview = document.getElementById('form-foto-preview');
+    const status = document.getElementById('form-foto-status');
+
+    if (input.files && input.files[0]) {
+        archivoFotoFormulario = input.files[0];
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            preview.src = e.target.result;
+            preview.classList.remove('hidden');
+        };
+        reader.readAsDataURL(archivoFotoFormulario);
+        status.innerText = "Foto lista para subir";
+        status.className = "text-[11px] font-bold text-green-600 mt-0.5";
+    }
+}
+// ===================================================================
