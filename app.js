@@ -442,15 +442,27 @@ function prepararEdicionDesdeDetalle() {
     document.getElementById('inp-ubicacion').value = eq.ubicacion || "";
     document.getElementById('btn-borrar').classList.remove('hidden');
 
-    // === NUEVO: Resetear foto nueva para exigir evidencia actualizada al editar ===
+    // === MODIFICADO: Verificar si el equipo ya tiene fotos previas ===
     archivoFotoFormulario = null;
     document.getElementById('inp-foto-camara').value = "";
     document.getElementById('form-foto-preview').classList.add('hidden');
     document.getElementById('form-foto-preview').src = "";
+
+    let fotosPrevias = eq.fotos_urls || [];
+    if (typeof fotosPrevias === 'string') {
+        try { fotosPrevias = JSON.parse(fotosPrevias); } catch (e) { fotosPrevias = fotosPrevias ? [fotosPrevias] : []; }
+    }
+    const tieneFotos = Array.isArray(fotosPrevias) && fotosPrevias.length > 0;
+
     const status = document.getElementById('form-foto-status');
-    status.innerText = "Toma una foto actualizada para guardar cambios";
-    status.className = "text-[11px] font-bold text-orange-500 mt-0.5";
-    // =============================================================================
+    if (tieneFotos) {
+        status.innerText = `Ya tiene ${fotosPrevias.length} foto(s) (Opcional añadir otra)`;
+        status.className = "text-[11px] font-bold text-blue-600 mt-0.5";
+    } else {
+        status.innerText = "Sin fotos previas: Obligatoria para guardar";
+        status.className = "text-[11px] font-bold text-red-500 mt-0.5";
+    }
+    // =================================================================
 
     document.getElementById('edit-sheet').classList.add('open');
 }
@@ -511,7 +523,7 @@ function prepararEdicionDesdeDetalle() {
     }
 }*/
 /**
-- Procesa el formulario, exige foto de cámara y decide si requiere mapa o guarda directo
+- Procesa el formulario, exige foto solo si no hay previas y decide si requiere mapa o guarda directo
  */
 async function guardarCambios() {
     const id = document.getElementById('inp-id').value.trim();
@@ -520,25 +532,34 @@ async function guardarCambios() {
     const esNuevo = !document.getElementById('inp-id').disabled;
     const actual = equipos.find(e => e.id === id);
 
-    // === NUEVO: Validación obligatoria de fotografía ===
-    if (!archivoFotoFormulario) {
-        alert("Debes tomar una fotografía del equipo con la cámara antes de guardar.");
-        document.getElementById('inp-foto-camara').click(); // Abre la cámara automáticamente
+    // === MODIFICADO: Comprobar fotos existentes antes de exigir cámara ===
+    let fotosExistentes = actual ? (actual.fotos_urls || []) : [];
+    if (typeof fotosExistentes === 'string') {
+        try { fotosExistentes = JSON.parse(fotosExistentes); } catch (e) { fotosExistentes = fotosExistentes ? [fotosExistentes] : []; }
+    }
+    if (!Array.isArray(fotosExistentes)) fotosExistentes = [];
+
+    const tieneFotosPrevias = fotosExistentes.length > 0;
+
+    // Solo exigimos cámara si NO hay foto nueva seleccionada Y tampoco tenía fotos previas
+    if (!archivoFotoFormulario && !tieneFotosPrevias) {
+        alert("Este registro no tiene evidencias. Debes tomar una fotografía del equipo antes de guardar.");
+        document.getElementById('inp-foto-camara').click();
         return;
     }
-    // ====================================================
+    // =====================================================================
 
     const btnGuardar = document.getElementById('btn-guardar-form');
     const textoOriginalBtn = btnGuardar ? btnGuardar.innerText : "Guardar Registro";
-    if (btnGuardar) {
+    if (btnGuardar && archivoFotoFormulario) {
         btnGuardar.disabled = true;
         btnGuardar.innerText = "Subiendo foto...";
     }
 
     try {
-        // === NUEVO: Subida de la foto capturada al bucket 'fotos_equipos' ===
+        // Solo subimos archivo si el usuario capturó una foto nueva
         let urlFotoSubida = null;
-        if (window.supabaseClient && navigator.onLine) {
+        if (archivoFotoFormulario && window.supabaseClient && navigator.onLine) {
             const fileExt = archivoFotoFormulario.name.split('.').pop() || 'jpg';
             const fileName = `${id}_${Date.now()}.${fileExt}`;
 
@@ -559,10 +580,7 @@ async function guardarCambios() {
 
             urlFotoSubida = publicUrl;
         }
-        // ====================================================================
 
-        // Recuperamos las fotos que ya existían en la base de datos y añadimos la nueva
-        const fotosExistentes = actual ? (actual.fotos_urls || []) : [];
         const todasLasFotos = urlFotoSubida ? [...fotosExistentes, urlFotoSubida] : [...fotosExistentes];
 
         tempNuevoEquipo = {
@@ -612,7 +630,6 @@ async function guardarCambios() {
         }
     }
 }
-
 /**
  * Activa el modo para mover un equipo EXISTENTE
  */
@@ -1024,34 +1041,66 @@ function cerrarEscanerQR() {
     detenerEscanerQR();
     closeAllPanels();
 }
+// === NUEVO: Convierte fecha "dd/mm/aa" (o "dd/mm/aaaa") a "aaaa-mm-dd" para input date ===
+function convertirFechaQRAIso(fechaStr) {
+    if (!fechaStr) return "";
+    const limpio = fechaStr.trim();
+    const partes = limpio.split("/");
+    if (partes.length !== 3) return "";
 
+    const dia = partes[0].padStart(2, "0");
+    const mes = partes[1].padStart(2, "0");
+    let anio = partes[2].trim();
+
+    if (anio.length === 2) {
+        anio = "20" + anio;
+    }
+    if (anio.length !== 4 || isNaN(Number(dia)) || isNaN(Number(mes)) || isNaN(Number(anio))) {
+        return "";
+    }
+    return `${anio}-${mes}-${dia}`;
+}
+// =========================================================================================
+
+
+
+// === MODIFICADO: Soporta ID,nombre corto,dd/mm/aa y actualiza vencimiento si cambió ===
 async function procesarResultadoQR(textoQR) {
     const textoLimpio = (textoQR || "").trim();
     if (!textoLimpio) return;
 
     let idEscaneado = "";
     let nombreEscaneado = "";
+    let fechaVencISO = "";
 
-    // 1. Extraer ID y Nombre (Soporta JSON o texto separado por "," o salto de línea)
+    // 1. Extraer ID, Nombre corto y Fecha (dd/mm/aa)
     try {
         const parsed = JSON.parse(textoLimpio);
         if (parsed && typeof parsed === 'object') {
             idEscaneado = String(parsed.id || parsed.ID || "").trim();
             nombreEscaneado = String(parsed.nombre || parsed.Nombre || "").trim();
+            const rawFecha = String(parsed.fecha || parsed.fecha_vencimiento || "").trim();
+            fechaVencISO = rawFecha.includes("/") ? convertirFechaQRAIso(rawFecha) : rawFecha;
         } else {
             idEscaneado = String(parsed).trim();
         }
     } catch (e) {
-        // === MODIFICADO: Separador con coma "," ===
         if (textoLimpio.includes(",")) {
             const partes = textoLimpio.split(",");
             idEscaneado = (partes[0] || "").trim();
-            nombreEscaneado = (partes.slice(1).join(",") || "").trim();
-        // ==========================================
+
+            // Si tiene 3 o más partes y la última parece fecha (dd/mm/aa), la tomamos como fecha
+            if (partes.length >= 3 && partes[partes.length - 1].includes("/")) {
+                fechaVencISO = convertirFechaQRAIso(partes[partes.length - 1]);
+                nombreEscaneado = partes.slice(1, -1).join(",").trim();
+            } else {
+                nombreEscaneado = partes.slice(1).join(",").trim();
+            }
         } else if (textoLimpio.includes("\n")) {
             const lineas = textoLimpio.split("\n");
             idEscaneado = (lineas[0] || "").trim();
             nombreEscaneado = (lineas[1] || "").trim();
+            if (lineas[2]) fechaVencISO = convertirFechaQRAIso(lineas[2]);
         } else {
             idEscaneado = textoLimpio;
         }
@@ -1065,15 +1114,41 @@ async function procesarResultadoQR(textoQR) {
         : -1;
 
     if (idxExistente !== -1) {
-        // OPCIÓN 2: SÍ EXISTE -> Ir al mapa, hacer zoom y mostrar ubicación
-        filtroActual = 'todos'; // Asegura que el marcador no quede oculto por un filtro activo
+        const eqActual = equipos[idxExistente];
+
+        // Si el QR trae una fecha distinta a la registrada, abrimos edición para actualizarla con foto
+        if (fechaVencISO && eqActual.fecha_vencimiento !== fechaVencISO) {
+            if (window.supabaseClient) {
+                const { data: { session } } = await window.supabaseClient.auth.getSession();
+                if (!session) {
+                    alert(`Nueva fecha detectada (${fechaVencISO}) para ${idEscaneado}. Inicia sesión como Admin para actualizar.`);
+                    toggleLogin();
+                    return;
+                }
+            }
+
+            selectedIndex = idxExistente;
+            prepararEdicionDesdeDetalle();
+            if (nombreEscaneado) document.getElementById('inp-nombre').value = nombreEscaneado;
+            document.getElementById('inp-venc').value = fechaVencISO;
+
+            const overlay = document.getElementById('overlay');
+            if (overlay) {
+                overlay.style.display = 'block';
+                overlay.style.pointerEvents = 'auto';
+                overlay.classList.add('active');
+            }
+            return;
+        }
+
+        // Si la fecha es la misma o no trae fecha -> Ir al mapa y hacer zoom
+        filtroActual = 'todos';
         showView('map');
         if (typeof enfocarEquipoEnMapa === 'function') {
             enfocarEquipoEnMapa(idxExistente);
         }
     } else {
-        // OPCIÓN 1: NO EXISTE -> Abrir formulario nuevo precargado con ID y Nombre
-        // Verificamos si tiene sesión admin activa antes de dejar crear registro
+        // NO EXISTE -> Abrir formulario nuevo precargado con ID, Nombre y Fecha
         if (window.supabaseClient) {
             const { data: { session } } = await window.supabaseClient.auth.getSession();
             if (!session) {
@@ -1085,9 +1160,8 @@ async function procesarResultadoQR(textoQR) {
 
         prepareAdd();
         document.getElementById('inp-id').value = idEscaneado;
-        if (nombreEscaneado) {
-            document.getElementById('inp-nombre').value = nombreEscaneado;
-        }
+        if (nombreEscaneado) document.getElementById('inp-nombre').value = nombreEscaneado;
+        if (fechaVencISO) document.getElementById('inp-venc').value = fechaVencISO;
 
         const overlay = document.getElementById('overlay');
         if (overlay) {
@@ -1097,7 +1171,7 @@ async function procesarResultadoQR(textoQR) {
         }
     }
 }
-// =========================================================================
+// ======================================================================================
 
 // === NUEVO: Variable y previsualización de foto en el formulario ===
 let archivoFotoFormulario = null;
