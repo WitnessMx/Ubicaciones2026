@@ -557,29 +557,39 @@ async function guardarCambios() {
     }
 
     try {
-        // Solo subimos archivo si el usuario capturó una foto nueva
+        // === MODIFICADO: Si hay internet sube a Supabase; si NO hay internet guarda en Base64 local ===
         let urlFotoSubida = null;
-        if (archivoFotoFormulario && window.supabaseClient && navigator.onLine) {
-            const fileExt = archivoFotoFormulario.name.split('.').pop() || 'jpg';
-            const fileName = `${id}_${Date.now()}.${fileExt}`;
+        if (archivoFotoFormulario) {
+            if (window.supabaseClient && navigator.onLine) {
+                const fileExt = archivoFotoFormulario.name.split('.').pop() || 'jpg';
+                const fileName = `${id}_${Date.now()}.${fileExt}`;
 
-            const { error: uploadError } = await window.supabaseClient
-                .storage
-                .from('fotos_equipos')
-                .upload(fileName, archivoFotoFormulario, {
-                    cacheControl: '3600',
-                    upsert: false
+                const { error: uploadError } = await window.supabaseClient
+                    .storage
+                    .from('fotos_equipos')
+                    .upload(fileName, archivoFotoFormulario, {
+                        cacheControl: '3600',
+                        upsert: false
+                    });
+
+                if (uploadError) throw uploadError;
+
+                const { data: { publicUrl } } = window.supabaseClient
+                    .storage
+                    .from('fotos_equipos')
+                    .getPublicUrl(fileName);
+
+                urlFotoSubida = publicUrl;
+            } else {
+                // Sin internet: convertimos la foto a DataURL comprimido para guardarla en IndexedDB
+                urlFotoSubida = await new Promise((resolve) => {
+                    const reader = new FileReader();
+                    reader.onload = (e) => resolve(e.target.result);
+                    reader.readAsDataURL(archivoFotoFormulario);
                 });
-
-            if (uploadError) throw uploadError;
-
-            const { data: { publicUrl } } = window.supabaseClient
-                .storage
-                .from('fotos_equipos')
-                .getPublicUrl(fileName);
-
-            urlFotoSubida = publicUrl;
+            }
         }
+        // =================================================================================================
 
         const todasLasFotos = urlFotoSubida ? [...fotosExistentes, urlFotoSubida] : [...fotosExistentes];
 

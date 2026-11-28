@@ -129,15 +129,63 @@ async function cargarDatosLocales() {
         }
     };
 }
+
+// === NUEVO: Convierte una imagen Base64 (guardada offline) a Blob para subirla a Supabase ===
+function dataURLtoBlob(dataurl) {
+    const arr = dataurl.split(',');
+    const mimeMatch = arr[0].match(/:(.*?);/);
+    const mime = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+    const bstr = atob(arr[1]);
+    let n = bstr.length;
+    const u8arr = new Uint8Array(n);
+    while (n--) {
+        u8arr[n] = bstr.charCodeAt(n);
+    }
+    return new Blob([u8arr], { type: mime });
+}
+// ============================================================================================
 /**
- * Función para subir un registro específico a la nube.
+- Función para subir un registro específico a la nube.
  */
 async function sincronizarACloud(equipo) {
     if (!navigator.onLine || !supabaseClient) return;
 
     try {
-        // Aseguramos que fotos_urls sea un array antes de enviar
-        const fotosParaSubir = Array.isArray(equipo.fotos_urls) ? equipo.fotos_urls : [];
+        // === MODIFICADO: Detectar si hay fotos offline (Base64) y subirlas primero al bucket ===
+        const fotosOriginales = Array.isArray(equipo.fotos_urls) ? equipo.fotos_urls : [];
+        const fotosParaSubir = [];
+
+        for (let i = 0; i < fotosOriginales.length; i++) {
+            const foto = fotosOriginales[i];
+            if (typeof foto === 'string' && foto.startsWith('data:image/')) {
+                const blob = dataURLtoBlob(foto);
+                const ext = blob.type.split('/')[1] || 'jpg';
+                const fileName = `${equipo.id}_${Date.now()}_${i}.${ext}`;
+
+                const { error: uploadError } = await supabaseClient
+                    .storage
+                    .from('fotos_equipos')
+                    .upload(fileName, blob, {
+                        cacheControl: '3600',
+                        upsert: false
+                    });
+
+                if (uploadError) throw uploadError;
+
+                const { data: { publicUrl } } = supabaseClient
+                    .storage
+                    .from('fotos_equipos')
+                    .getPublicUrl(fileName);
+
+                fotosParaSubir.push(publicUrl);
+            } else if (foto) {
+                fotosParaSubir.push(foto);
+            }
+        }
+
+        // Actualizamos en memoria con las URLs limpias para no dejar Base64 pesado en IndexedDB
+        equipo.fotos_urls = fotosParaSubir;
+        // ========================================================================================
 
         const { error } = await supabaseClient.from('instrumentos').upsert({
             id: equipo.id,
@@ -146,7 +194,7 @@ async function sincronizarACloud(equipo) {
             status: 'Sincronizado', 
             lat: equipo.latitud,
             lng: equipo.longitud,
-            fotos_urls: fotosParaSubir, // Aquí se envían todas (viejas y nuevas)
+            fotos_urls: fotosParaSubir, // Aquí se envían todas (viejas y nuevas ya como URL)
             estatus_color: equipo.estatus_color, 
             motivo: equipo.motivo,
             fecha_vencimiento: equipo.fecha_vencimiento,
